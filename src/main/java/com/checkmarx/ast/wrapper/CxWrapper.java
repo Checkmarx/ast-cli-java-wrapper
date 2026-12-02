@@ -319,6 +319,10 @@ public class CxWrapper {
     }
 
     public ScanResult ScanAsca(String fileSource, boolean ascaLatestVersion, String agent, String ignoredFilePath) throws IOException, InterruptedException, CxException {
+        return ScanAsca(fileSource, ascaLatestVersion, agent, ignoredFilePath, null);
+    }
+
+    public ScanResult ScanAsca(String fileSource, boolean ascaLatestVersion, String agent, String ignoredFilePath, String severityThreshold) throws IOException, InterruptedException, CxException {
         this.logger.info("Fetching ASCA scanResult");
 
         List<String> arguments = new ArrayList<>();
@@ -333,8 +337,7 @@ public class CxWrapper {
             arguments.add(CxConstants.IGNORED_FILE_PATH);
             arguments.add(ignoredFilePath);
         }
-
-
+        addSeverityThreshold(arguments, severityThreshold);
 
         return Execution.executeCommand(withConfigArguments(arguments), logger, ScanResult::fromLine,
                 (args, ignored) ->
@@ -622,6 +625,11 @@ public class CxWrapper {
 
     public <T> T realtimeScan(@NonNull String subCommand, @NonNull String sourcePath, String containerTool, String ignoredFilePath, java.util.function.Function<String, T> resultParser)
             throws IOException, InterruptedException, CxException {
+        return realtimeScan(subCommand, sourcePath, containerTool, ignoredFilePath, null, resultParser);
+    }
+
+    public <T> T realtimeScan(@NonNull String subCommand, @NonNull String sourcePath, String containerTool, String ignoredFilePath, String severityThreshold, java.util.function.Function<String, T> resultParser)
+            throws IOException, InterruptedException, CxException {
         this.logger.info("Executing 'scan {}' command using the CLI.", subCommand);
         this.logger.info("Source: {} IgnoredFilePath: {}", sourcePath, ignoredFilePath);
         List<String> arguments = new ArrayList<>();
@@ -637,32 +645,60 @@ public class CxWrapper {
             arguments.add(CxConstants.IGNORED_FILE_PATH);
             arguments.add(ignoredFilePath);
         }
+        addSeverityThreshold(arguments, severityThreshold);
         return Execution.executeCommand(withConfigArguments(arguments), logger, resultParser);
+    }
+
+    private static void addSeverityThreshold(List<String> arguments, String severityThreshold) {
+        if (StringUtils.isNotBlank(severityThreshold)) {
+            arguments.add(CxConstants.SEVERITY_THRESHOLD);
+            arguments.add(severityThreshold.trim());
+        }
     }
 
     // OSS Realtime
     public OssRealtimeResults ossRealtimeScan(@NonNull String sourcePath, String ignoredFilePath)
             throws IOException, InterruptedException, CxException {
-        return realtimeScan(CxConstants.SUB_CMD_OSS_REALTIME, sourcePath,"", ignoredFilePath, OssRealtimeResults::fromLine);
+        return ossRealtimeScan(sourcePath, ignoredFilePath, null);
+    }
+
+    public OssRealtimeResults ossRealtimeScan(@NonNull String sourcePath, String ignoredFilePath, String severityThreshold)
+            throws IOException, InterruptedException, CxException {
+        return realtimeScan(CxConstants.SUB_CMD_OSS_REALTIME, sourcePath,"", ignoredFilePath, severityThreshold, OssRealtimeResults::fromLine);
     }
 
     // IAC Realtime
     public IacRealtimeResults iacRealtimeScan(@NonNull String sourcePath,String containerTool, String ignoredFilePath)
             throws IOException, InterruptedException, CxException {
-        return realtimeScan(CxConstants.SUB_CMD_IAC_REALTIME, sourcePath,containerTool, ignoredFilePath, IacRealtimeResults::fromLine);
+        return iacRealtimeScan(sourcePath, containerTool, ignoredFilePath, null);
+    }
+
+    public IacRealtimeResults iacRealtimeScan(@NonNull String sourcePath, String containerTool, String ignoredFilePath, String severityThreshold)
+            throws IOException, InterruptedException, CxException {
+        return realtimeScan(CxConstants.SUB_CMD_IAC_REALTIME, sourcePath,containerTool, ignoredFilePath, severityThreshold, IacRealtimeResults::fromLine);
     }
 
 
     // Secrets Realtime
     public SecretsRealtimeResults secretsRealtimeScan(@NonNull String sourcePath, String ignoredFilePath)
             throws IOException, InterruptedException, CxException {
-        return realtimeScan(CxConstants.SUB_CMD_SECRETS_REALTIME, sourcePath,"", ignoredFilePath, SecretsRealtimeResults::fromLine);
+        return secretsRealtimeScan(sourcePath, ignoredFilePath, null);
+    }
+
+    public SecretsRealtimeResults secretsRealtimeScan(@NonNull String sourcePath, String ignoredFilePath, String severityThreshold)
+            throws IOException, InterruptedException, CxException {
+        return realtimeScan(CxConstants.SUB_CMD_SECRETS_REALTIME, sourcePath,"", ignoredFilePath, severityThreshold, SecretsRealtimeResults::fromLine);
     }
 
     // Containers Realtime
     public ContainersRealtimeResults containersRealtimeScan(@NonNull String sourcePath, String ignoredFilePath)
             throws IOException, InterruptedException, CxException {
-        return realtimeScan(CxConstants.SUB_CMD_CONTAINERS_REALTIME, sourcePath, "",ignoredFilePath, ContainersRealtimeResults::fromLine);
+        return containersRealtimeScan(sourcePath, ignoredFilePath, null);
+    }
+
+    public ContainersRealtimeResults containersRealtimeScan(@NonNull String sourcePath, String ignoredFilePath, String severityThreshold)
+            throws IOException, InterruptedException, CxException {
+        return realtimeScan(CxConstants.SUB_CMD_CONTAINERS_REALTIME, sourcePath, "",ignoredFilePath, severityThreshold, ContainersRealtimeResults::fromLine);
     }
 
     public KicsRemediation kicsRemediate(@NonNull String resultsFile, String kicsFile, String engine,String similarityIds)

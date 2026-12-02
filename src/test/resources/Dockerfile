@@ -1,3 +1,7 @@
+# Extra stages give containers-realtime a Critical (alpine) and an OK (busybox) image for severity-threshold tests.
+FROM alpine:3.10 AS severity-critical
+FROM busybox:1.35 AS severity-ok
+
 FROM openjdk:11.0.1-jre-slim-stretch
 
 ARG webwolf_version=v8.0.0-SNAPSHOT
