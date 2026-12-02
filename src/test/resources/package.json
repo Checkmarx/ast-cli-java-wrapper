@@ -1,0 +1,14 @@
+{
+  "name": "severity-threshold-fixture",
+  "version": "1.0.0",
+  "dependencies": {
+    "lodash": "4.17.15",
+    "express": "4.21.2",
+    "debug": "2.6.8",
+    "ms": "2.0.0",
+    "qs": "6.5.2",
+    "semver": "5.7.1",
+    "moment": "2.29.1",
+    "cookie": "0.4.0"
+  }
+}
