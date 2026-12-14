@@ -2,9 +2,6 @@ name: Release to GitHub Packages
 
 on:
   # Temporary: lets the workflow run from this branch before it is merged to main. Remove before merging.
-  push:
-    branches:
-      - other/AST-199261
   workflow_dispatch:
     inputs:
       tag:
