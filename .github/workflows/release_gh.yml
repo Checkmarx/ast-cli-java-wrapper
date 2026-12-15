@@ -1,7 +1,6 @@
 name: Release to GitHub Packages
 
 on:
-  # Temporary: lets the workflow run from this branch before it is merged to main. Remove before merging.
   workflow_dispatch:
     inputs:
       tag:
@@ -114,14 +113,13 @@ jobs:
 
       - name: Update the POM version.
         env:
-          # push runs have no inputs: use a unique throwaway version
-          INPUT_TAG: ${{ inputs.tag || format('0.0.0-ast-199261.{0}', github.run_number) }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: mvn -B versions:set -DnewVersion="$INPUT_TAG" --file pom.xml -DskipTests
 
       - name: Build artifactId property
         env:
-          INPUT_DEV: ${{ github.event_name == 'push' && 'true' || inputs.dev }}
-          INPUT_TAG: ${{ inputs.tag || format('0.0.0-ast-199261.{0}', github.run_number) }}
+          INPUT_DEV: ${{ inputs.dev }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           prop=''
           if [ "$INPUT_DEV" = "true" ] && [ "$INPUT_TAG" != "1.0.0-SNAPSHOT" ]; then
