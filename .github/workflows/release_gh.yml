@@ -1,0 +1,142 @@
+name: Release to GitHub Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version to publish (e.g. 2.3.70)'
+        required: true
+        type: string
+      dev:
+        description: 'Is dev build'
+        required: false
+        default: true
+        type: boolean
+      cliTag:
+        description: 'Version of the CLI to bundle'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Version to publish (e.g. 2.3.70)'
+        required: true
+        type: string
+      dev:
+        description: 'Is dev build'
+        required: false
+        default: true
+        type: boolean
+      cliTag:
+        description: 'Version of the CLI to bundle'
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to GitHub Packages
+    environment: release
+    permissions:
+      id-token: write  # for AWS Secrets Manager (OIDC)
+      contents: read
+      packages: write  # for publishing to GitHub Packages
+    runs-on: cx-public-ubuntu-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Configure AWS Credentials for Secrets Manager
+        uses: step-security/configure-aws-credentials@1448016543d4432bd608e0de7871c7bf9e9be925 # v6.2.1
+        with:
+          role-to-assume: ${{ secrets.SECRET_MANAGER_ROLE_ARN }}
+          aws-region: ${{ secrets.SECRET_MANAGER_AWS_REGION }}
+          role-session-name: release-gh-secrets-fetch
+
+      - name: Fetch secrets from AWS Secrets Manager
+        uses: step-security/aws-secretsmanager-get-secrets@102b6b2a2528747bcc321bb99ef326d8be7ef58f # v3.0.1
+        with:
+          secret-ids: |
+            ,${{ secrets.SECRET_MANAGER_SECRET_NAME }}
+            MAVEN_GPG_PRIVATE_KEY,checkmarx/ast-cli-java-wrapper/maven-gpg-private-key
+          parse-json-secrets: true
+
+      - name: Download CLI
+        if: inputs.cliTag
+        env:
+          INPUT_CLI_TAG: ${{ inputs.cliTag }}
+        run: |
+          chmod +x ./.github/scripts/update_cli.sh
+          ./.github/scripts/update_cli.sh "$INPUT_CLI_TAG"
+
+      # server-username/server-password default to GITHUB_ACTOR / GITHUB_TOKEN
+      - name: Set up Maven for GitHub Packages
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+          server-id: github
+          gpg-private-key: ${{ env.MAVEN_GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: Configure echo mirror for dependency resolution
+        run: |
+          # setup-java writes the 'github' server; add it only if missing so deploy can authenticate
+          if ! grep -q '<id>github</id>' ~/.m2/settings.xml; then
+            sed -i 's|</servers>|<server><id>github</id><username>${env.GITHUB_ACTOR}</username><password>${env.GITHUB_TOKEN}</password></server></servers>|' ~/.m2/settings.xml
+          fi
+          sed -i 's|</servers>|<server><id>echo-repo</id><username></username><password>'"$ECHO_LIBRARIES_ACCESS_KEY"'</password></server></servers>|' ~/.m2/settings.xml
+          sed -i 's|</settings>|<mirrors><mirror><id>echo-repo</id><mirrorOf>*</mirrorOf><url>https://maven.echohq.com</url></mirror></mirrors></settings>|' ~/.m2/settings.xml
+          echo "Server ids in settings.xml:"
+          grep -o '<id>[^<]*</id>' ~/.m2/settings.xml
+          grep -q '<id>github</id>' ~/.m2/settings.xml
+        env:
+          ECHO_LIBRARIES_ACCESS_KEY: ${{ secrets.ECHO_LIBRARIES_ACCESS_KEY }}
+
+      - name: Pin Maven to 3.9.16
+        # Maven 3.10+ breaks central-publishing-maven-plugin bundling (upstream bug)
+        run: |
+          MAVEN_VERSION=3.9.16
+          # Resolved through the echo-repo mirror configured in ~/.m2/settings.xml above
+          mvn -B -q dependency:copy -Dartifact=org.apache.maven:apache-maven:${MAVEN_VERSION}:tar.gz:bin -DoutputDirectory=/tmp/maven-dist
+          sudo tar -xzf /tmp/maven-dist/apache-maven-${MAVEN_VERSION}-bin.tar.gz -C /opt
+          echo "/opt/apache-maven-${MAVEN_VERSION}/bin" >> $GITHUB_PATH
+
+      - name: Update the POM version.
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: mvn -B versions:set -DnewVersion="$INPUT_TAG" --file pom.xml -DskipTests
+
+      - name: Build artifactId property
+        env:
+          INPUT_DEV: ${{ inputs.dev }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          prop=''
+          if [ "$INPUT_DEV" = "true" ] && [ "$INPUT_TAG" != "1.0.0-SNAPSHOT" ]; then
+            prop='-Dast.wrapper.id=ast-cli-java-wrapper-dev'
+          fi
+          echo "AID_PROP=${prop}" >> $GITHUB_ENV
+
+      - name: Verify publish target is GitHub Packages only
+        run: |
+          mvn -B -q help:effective-pom -Pgithub-packages -Doutput=/tmp/effective-pom.xml
+          grep -q 'https://maven.pkg.github.com/Checkmarx/ast-cli-java-wrapper' /tmp/effective-pom.xml
+          grep -q '<skipPublishing>true</skipPublishing>' /tmp/effective-pom.xml
+
+      - name: Publish package to GitHub Packages
+        # Maven Central upload is disabled: skipPublishing in the github-packages profile, plus no 'central' credentials here
+        run: mvn --batch-mode deploy -Pgithub-packages -DskipPublishing=true -DskipTests $AID_PROP
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ env.MAVEN_GPG_PASSPHRASE }}
