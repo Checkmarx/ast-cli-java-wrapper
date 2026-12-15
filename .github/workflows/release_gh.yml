@@ -45,7 +45,7 @@ jobs:
     environment: release
     permissions:
       id-token: write  # for AWS Secrets Manager (OIDC)
-      contents: read
+      contents: write  # for pushing the release tag
       packages: write  # for publishing to GitHub Packages
     runs-on: cx-public-ubuntu-x64
     steps:
@@ -78,6 +78,30 @@ jobs:
           chmod +x ./.github/scripts/update_cli.sh
           ./.github/scripts/update_cli.sh "$INPUT_CLI_TAG"
 
+      - name: Extract CLI version
+        id: extract_cli_version
+        run: |
+          chmod +x ./src/main/resources/cx-linux
+          CLI_VERSION=$(./src/main/resources/cx-linux version | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+')
+          echo "CLI version being packed is $CLI_VERSION"
+          echo "CLI_VERSION=$CLI_VERSION" >> $GITHUB_ENV
+          echo "CLI_VERSION=$CLI_VERSION" >> $GITHUB_OUTPUT
+
+      - name: Check if CLI version is latest
+        if: ${{ inputs.dev == false && !inputs.cliTag && github.ref == 'refs/heads/main' }}
+        id: check_latest_cli_version
+        run: |
+          LATEST_CLI_VERSION=$(curl -s https://api.github.com/repos/Checkmarx/ast-cli/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "CLI_VERSION=[$CLI_VERSION]"
+          echo "LATEST_CLI_VERSION=[$LATEST_CLI_VERSION]"
+          echo "Latest CLI version from GitHub: $LATEST_CLI_VERSION"
+          if [ "$CLI_VERSION" = "$LATEST_CLI_VERSION" ]; then
+            echo "CLI_VERSION ($CLI_VERSION) matches the latest released version ($LATEST_CLI_VERSION). Proceeding."
+          else
+            echo "CLI_VERSION ($CLI_VERSION) does not match the latest released version ($LATEST_CLI_VERSION). Failing workflow."
+            exit 1
+          fi
+
       # server-username/server-password default to GITHUB_ACTOR / GITHUB_TOKEN
       - name: Set up Maven for GitHub Packages
         uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
@@ -107,14 +131,14 @@ jobs:
         run: |
           MAVEN_VERSION=3.9.16
           # Resolved through the echo-repo mirror configured in ~/.m2/settings.xml above
-          mvn -B -q dependency:copy -Dartifact=org.apache.maven:apache-maven:${MAVEN_VERSION}:tar.gz:bin -DoutputDirectory=/tmp/maven-dist
+          mvn -B -q -Dgithub.packages=true dependency:copy -Dartifact=org.apache.maven:apache-maven:${MAVEN_VERSION}:tar.gz:bin -DoutputDirectory=/tmp/maven-dist
           sudo tar -xzf /tmp/maven-dist/apache-maven-${MAVEN_VERSION}-bin.tar.gz -C /opt
           echo "/opt/apache-maven-${MAVEN_VERSION}/bin" >> $GITHUB_PATH
 
       - name: Update the POM version.
         env:
           INPUT_TAG: ${{ inputs.tag }}
-        run: mvn -B versions:set -DnewVersion="$INPUT_TAG" --file pom.xml -DskipTests
+        run: mvn -B versions:set -Dgithub.packages=true -DnewVersion="$INPUT_TAG" --file pom.xml -DskipTests
 
       - name: Build artifactId property
         env:
@@ -129,14 +153,39 @@ jobs:
 
       - name: Verify publish target is GitHub Packages only
         run: |
-          mvn -B -q help:effective-pom -Pgithub-packages -Doutput=/tmp/effective-pom.xml
+          mvn -B -q help:effective-pom -Pgithub-packages -Dgithub.packages=true -Doutput=/tmp/effective-pom.xml
           grep -q 'https://maven.pkg.github.com/Checkmarx/ast-cli-java-wrapper' /tmp/effective-pom.xml
-          grep -q '<skipPublishing>true</skipPublishing>' /tmp/effective-pom.xml
+          # Fail if anything Maven Central / Sonatype related is in the build outside the inactive profile definition
+          if awk '/<profiles>/{exit} {print}' /tmp/effective-pom.xml | grep -Eqi 'central-publishing|central\.sonatype|oss\.sonatype'; then
+            echo "::error::Maven Central / Sonatype publishing config found in the effective POM"
+            exit 1
+          fi
+          # No Central credentials may be configured on the runner
+          if grep -Eq '<id>(central|ossrh|sonatype[^<]*)</id>' ~/.m2/settings.xml; then
+            echo "::error::A Maven Central / Sonatype server is configured in settings.xml"
+            exit 1
+          fi
 
       - name: Publish package to GitHub Packages
-        # Maven Central upload is disabled: skipPublishing in the github-packages profile, plus no 'central' credentials here
-        run: mvn --batch-mode deploy -Pgithub-packages -DskipPublishing=true -DskipTests $AID_PROP
+        # Maven Central upload is disabled: -Dgithub.packages=true deactivates the maven-central profile (the central-publishing plugin isn't loaded at all)
+        run: mvn --batch-mode deploy -Pgithub-packages -Dgithub.packages=true -DskipTests $AID_PROP
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MAVEN_GPG_PASSPHRASE: ${{ env.MAVEN_GPG_PASSPHRASE }}
+
+      # Tag only after a successful publish so a failed run can be re-run
+      - name: Tag
+        id: set_tag_name
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          echo "RELEASE_VERSION=$INPUT_TAG" >> $GITHUB_ENV
+          git config user.name "${GITHUB_ACTOR}"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}"
+          git tag -a "$INPUT_TAG" -m "$INPUT_TAG"
+          git push origin "$INPUT_TAG"
+          echo "TAG_NAME=$INPUT_TAG" >> $GITHUB_OUTPUT
